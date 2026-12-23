@@ -1,6 +1,6 @@
 #!/bin/bash
-# Builds cangaroo with MSYS2 MinGW64 and collects a standalone copy in dist/.
-# Called by Build_Local.cmd; run from a MINGW64 shell in the repository root.
+# Builds cangaroo with MSYS2 UCRT64 and collects a standalone copy in dist/.
+# Called by Build_Local.cmd; run from a UCRT64 shell in the repository root.
 #
 # dist/ holds cangaroo.exe, the Qt runtime (windeployqt6), the MinGW runtime
 # DLLs and the Python runtime, so it runs without MSYS2 in PATH.
@@ -12,9 +12,9 @@ export LC_ALL=C
 export COMSPEC="${COMSPEC:-C:\\Windows\\System32\\cmd.exe}"
 
 # The MSYS2 login shell keeps only its own PATH; src/localversion reads the
-# local version from git, so fall back to Git for Windows when MSYS2 has no git
-if ! command -v git >/dev/null 2>&1 && [ -x "/c/Program Files/Git/cmd/git.exe" ]; then
-    export PATH="$PATH:/c/Program Files/Git/cmd"
+# local version from git, so add the git found by Build_Local.cmd when MSYS2 has none
+if ! command -v git >/dev/null 2>&1 && [ -n "$LOCAL_GIT_EXE" ]; then
+    export PATH="$PATH:$(dirname "$(cygpath -u "$LOCAL_GIT_EXE")")"
 fi
 
 # Elapsed time per step, so a slow build shows where the time goes
@@ -30,17 +30,18 @@ QMAKE_ARGS="CONFIG+=release CONFIG+=remote"
 
 echo "=== Configure (qmake6) ==="
 rm -f .qmake.stash src/.qmake.stash
-# make does not rebuild objects when only compiler flags change, so start
-# from scratch whenever the qmake arguments differ from the last build.
+# make does not rebuild objects when only compiler flags or the toolchain change,
+# so start from scratch whenever either differs from the last build.
 STAMP=build/.qmake_args
-if [ "$(cat "$STAMP" 2>/dev/null)" != "$QMAKE_ARGS" ]; then
-    echo "qmake arguments changed: clean build"
+BUILD_ID="$MSYSTEM $QMAKE_ARGS"
+if [ "$(cat "$STAMP" 2>/dev/null)" != "$BUILD_ID" ]; then
+    echo "toolchain or qmake arguments changed: clean build"
     rm -rf build/o build/moc build/ui build/rcc
 fi
 # -r regenerates src/Makefile too, so changed CONFIG options are not ignored
 qmake6 -r $QMAKE_ARGS
 mkdir -p build
-echo "$QMAKE_ARGS" > "$STAMP"
+echo "$BUILD_ID" > "$STAMP"
 step_done "configure"
 
 echo "=== Build ==="
@@ -59,9 +60,9 @@ step_done "windeployqt"
 # PythonEngine sets PYTHONHOME to the exe folder when it finds lib/pythonX.Y/os.py there.
 PYVER=$(python3 -c "import sysconfig; print(sysconfig.get_config_var('VERSION'))")
 PYLIB="$DIST/lib/python$PYVER"
-cp "/mingw64/bin/libpython$PYVER.dll" "$DIST/"
+cp "/ucrt64/bin/libpython$PYVER.dll" "$DIST/"
 mkdir -p "$PYLIB"
-tar -C "/mingw64/lib/python$PYVER" \
+tar -C "/ucrt64/lib/python$PYVER" \
     --exclude=site-packages --exclude=test --exclude=tests --exclude=__pycache__ \
     --exclude=idlelib --exclude=tkinter --exclude=turtledemo \
     -cf - . | tar -C "$PYLIB" -xf -
@@ -72,7 +73,7 @@ step_done "python runtime"
 # (about 100 files) took close to 3 minutes, because MSYS2 starts processes slowly.
 find "$DIST" -mindepth 2 \( -name '*.dll' -o -name '*.pyd' \) -print0 \
     | xargs -0 ntldd -R "$DIST/cangaroo.exe" 2>/dev/null \
-    | grep -i 'mingw64' \
+    | grep -i 'ucrt64' \
     | awk '{print $3}' \
     | sed -E 's|\\|/|g' \
     | sort -u \
